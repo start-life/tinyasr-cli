@@ -35,7 +35,7 @@ Logs, if any, go to stderr. The process ends when stdin closes.
 
 | Request | Reply |
 |---|---|
-| `{"op":"hello"}` | `{"ev":"hello","protocol":1,"version":"0.1.0","tinyasr":9}` |
+| `{"op":"hello"}` | `{"ev":"hello","protocol":1,"version":"1.0.0","tinyasr":9}` |
 | `{"op":"load","name":"he","path":PATH,"threads":4,"para":true}` | `{"ev":"loaded","name":"he","langs":[...],"chunk_ms":320,"threads":4}` |
 | `{"op":"unload","name":"he"}` (no name: all) | `{"ev":"unloaded","name":"he"}` |
 | `{"op":"start","model":"he","lang":"he","beam":4,"low_cpu":false}` | `{"ev":"started","lang":"he"}`; a live session (a new start replaces an unfinished one) |
