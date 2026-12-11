@@ -1,0 +1,18 @@
+[package]
+name = "tinyasr-cli"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Command-line speech recognition with tinyasr: transcribe a WAV file, or serve a host program over stdin/stdout"
+
+[dependencies]
+# Pinned: the model files a release reads, and the source GPL asks to offer,
+# are exactly this commit's.
+tinyasr = { git = "https://github.com/start-life/tinyasr", rev = "d3834d1ef2eaee087522bed93b2a01e93cf98518" }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"

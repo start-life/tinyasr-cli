@@ -1,0 +1,4 @@
+# Binary files, stored as they are: no line-ending conversion, no diff.
+*.gz binary
+*.onnx binary
+*.tpar binary
