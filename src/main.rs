@@ -2,11 +2,13 @@
 //!
 //!     tinyasr-cli transcribe --model he.tzf [--lang he] [--beam 4] [--threads N] [--no-para] [--format txt|json|srt] input.wav
 //!     tinyasr-cli langs --model he.tzf
+//!     tinyasr-cli detect --model tinylid.bin [--lang he,en] input.wav
 //!     tinyasr-cli serve
 //!     tinyasr-cli --version
 //!
 //! `serve` runs recognition for a host program over stdin / stdout; README.md describes the protocol.
 //! Silero VAD and the tinypar paragraph model are built into the executable: a model file is all it needs.
+//! Which language is spoken is tinylid's to say, a model file of its own.
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -17,6 +19,7 @@ use std::thread;
 
 use serde_json::{Value, json};
 use tinyasr::{DEFAULT_BEAM, Event, Files, Models, Options, SAMPLE_RATE, Session, Transcription, Word};
+use tinylid::Mode;
 
 const VAD: &[u8] = include_bytes!("../assets/silero_vad.onnx");
 const PARA: &[u8] = include_bytes!("../assets/tinypar.tpar");
@@ -27,11 +30,13 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const USAGE: &str = "usage:
   tinyasr-cli transcribe --model FILE.tzf [--lang CODES] [--beam N] [--threads N] [--no-para] [--format txt|json|srt] INPUT.wav
   tinyasr-cli langs --model FILE.tzf
+  tinyasr-cli detect --model tinylid.bin [--lang CODES] INPUT.wav
   tinyasr-cli serve
   tinyasr-cli --version
 
 INPUT.wav: 16 kHz, 16-bit PCM or 32-bit float, any number of channels (mixed to mono).
---lang: comma-separated codes of the model's languages (default: all of them; the recognizer picks).";
+--lang: comma-separated codes of the model's languages (default: all of them; the recognizer picks, and detect
+chooses among them).";
 
 /// Four threads, or the machine's cores if fewer: past four the steps wait on the slowest core and get no faster.
 fn default_threads() -> usize {
@@ -46,6 +51,19 @@ fn load(path: &str, threads: usize, para: bool) -> Result<Models, String> {
     }
     m.set_threads(threads);
     Ok(m)
+}
+
+fn load_lid(path: &str) -> Result<tinylid::Model, String> {
+    let file = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    tinylid::Model::from_bytes(&file).map_err(|e| format!("{path}: {e}"))
+}
+
+/// The languages heard in the first 30 s of `pcm`, most likely first. With `langs`, only those and "other": a
+/// language left out counts as a close one that is listed (Ukrainian as Russian), else as "other".
+fn detect(lid: &tinylid::Model, pcm: &[f32], langs: &str) -> Vec<(String, f32)> {
+    let probs = lid.restrict(&lid.predict(pcm, Mode::Fast), &codes(langs));
+    let top = lid.top(&probs, probs.len());
+    top.into_iter().filter(|&(_, p)| p > 0.0).map(|(l, p)| (l.to_string(), p)).collect()
 }
 
 fn codes(langs: &str) -> Vec<&str> {
@@ -228,6 +246,15 @@ fn langs(a: Args) -> Result<(), String> {
     Ok(())
 }
 
+fn detect_file(a: Args) -> Result<(), String> {
+    let lid = load_lid(&a.model.ok_or("--model is required")?)?;
+    let audio = read_wav(&a.input.ok_or("no input file")?)?;
+    for (lang, p) in detect(&lid, &audio, &a.lang).iter().take(5) {
+        println!("{lang} {p:.3}");
+    }
+    Ok(())
+}
+
 // ---- serve ----
 
 /// One JSON line to the host; the host gone (stdout closed) ends the process.
@@ -372,6 +399,21 @@ fn file_worker(rx: Receiver<FileCmd>) {
     }
 }
 
+struct LidJob {
+    id: u64,
+    lid: Arc<tinylid::Model>,
+    langs: String,
+    pcm: Vec<f32>,
+}
+
+/// Language checks, in order, on their own thread: a live session runs on while one is computed.
+fn lid_worker(rx: Receiver<LidJob>) {
+    for LidJob { id, lid, langs, pcm } in rx {
+        let found: Vec<Value> = detect(&lid, &pcm, &langs).iter().map(|(l, p)| json!({"lang": l, "p": p})).collect();
+        send(json!({"ev": "detected", "id": id, "langs": found}));
+    }
+}
+
 /// `n` float samples (little-endian), read in pieces so a long file is not held twice as bytes.
 fn read_pcm(input: &mut impl Read, n: usize) -> io::Result<Vec<f32>> {
     let mut pcm = Vec::with_capacity(n);
@@ -393,6 +435,9 @@ fn serve() -> ! {
     thread::spawn(move || live_worker(rx));
     let (files, rx) = mpsc::channel();
     thread::spawn(move || file_worker(rx));
+    let mut lid: Option<Arc<tinylid::Model>> = None;
+    let (checks, rx) = mpsc::channel();
+    thread::spawn(move || lid_worker(rx));
 
     let mut input = BufReader::new(io::stdin().lock());
     let mut line = String::new();
@@ -481,6 +526,23 @@ fn serve() -> ! {
             "cancel" => {
                 let _ = files.send(FileCmd::Cancel(id));
             }
+            "load_lid" => match load_lid(req["path"].as_str().unwrap_or("")) {
+                Ok(m) => {
+                    send(json!({"ev": "lid_loaded", "langs": m.languages()}));
+                    lid = Some(Arc::new(m));
+                }
+                Err(e) => error(op, e),
+            },
+            "unload_lid" => {
+                lid = None;
+                send(json!({"ev": "lid_unloaded"}));
+            }
+            "detect" => match &lid {
+                Some(lid) => {
+                    let _ = checks.send(LidJob { id, lid: lid.clone(), langs: lang, pcm });
+                }
+                None => send(json!({"ev": "error", "op": op, "id": id, "message": "no language model"})),
+            },
             "quit" => exit(0),
             _ => error(op, "unknown op"),
         }
@@ -493,6 +555,7 @@ fn main() {
         Some("serve") => serve(),
         Some("transcribe") => parse(&args[1..]).and_then(transcribe),
         Some("langs") => parse(&args[1..]).and_then(langs),
+        Some("detect") => parse(&args[1..]).and_then(detect_file),
         Some("--version") => {
             println!("tinyasr-cli {VERSION} (tinyasr {}, protocol {PROTOCOL})", tinyasr::version());
             Ok(())

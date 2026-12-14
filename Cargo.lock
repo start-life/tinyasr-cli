@@ -92,11 +92,17 @@ source = "git+https://github.com/start-life/tinyasr?rev=d3834d1ef2eaee087522bed9
 
 [[package]]
 name = "tinyasr-cli"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "serde_json",
  "tinyasr",
+ "tinylid",
 ]
+
+[[package]]
+name = "tinylid"
+version = "0.1.0"
+source = "git+https://github.com/start-life/tinylid?rev=64739ceb84a49d2b57bf2b017ac5a70cb6659a4f#64739ceb84a49d2b57bf2b017ac5a70cb6659a4f"
 
 [[package]]
 name = "unicode-ident"
