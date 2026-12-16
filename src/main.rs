@@ -19,7 +19,7 @@ use std::thread;
 
 use serde_json::{Value, json};
 use tinyasr::{DEFAULT_BEAM, Event, Files, Models, Options, SAMPLE_RATE, Session, Transcription, Word};
-use tinylid::Mode;
+use tinyasr::lid::Mode;
 
 const VAD: &[u8] = include_bytes!("../assets/silero_vad.onnx");
 const PARA: &[u8] = include_bytes!("../assets/tinypar.tpar");
@@ -30,7 +30,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const USAGE: &str = "usage:
   tinyasr-cli transcribe --model FILE.tzf [--lang CODES] [--beam N] [--threads N] [--no-para] [--format txt|json|srt] INPUT.wav
   tinyasr-cli langs --model FILE.tzf
-  tinyasr-cli detect --model tinylid.bin [--lang CODES] INPUT.wav
+  tinyasr-cli detect --model tinylid.bin [--lang CODES] [--threads N] INPUT.wav
   tinyasr-cli serve
   tinyasr-cli --version
 
@@ -53,15 +53,17 @@ fn load(path: &str, threads: usize, para: bool) -> Result<Models, String> {
     Ok(m)
 }
 
-fn load_lid(path: &str) -> Result<tinylid::Model, String> {
+fn load_lid(path: &str, threads: usize) -> Result<tinyasr::lid::Model, String> {
     let file = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-    tinylid::Model::from_bytes(&file).map_err(|e| format!("{path}: {e}"))
+    let mut m = tinyasr::lid::Model::from_bytes(&file).map_err(|e| format!("{path}: {e}"))?;
+    m.set_threads(threads); // the same results on any number: only faster on longer audio
+    Ok(m)
 }
 
 /// The languages heard in the first 30 s of `pcm`, most likely first. With `langs`, only those and "other": a
 /// language left out counts as a close one that is listed (Ukrainian as Russian), else as "other".
-fn detect(lid: &tinylid::Model, pcm: &[f32], langs: &str) -> Vec<(String, f32)> {
-    let probs = lid.restrict(&lid.predict(pcm, Mode::Fast), &codes(langs));
+fn detect(lid: &tinyasr::lid::Model, pcm: &[f32], langs: &str) -> Vec<(String, f32)> {
+    let probs = lid.restrict(&lid.predict_parallel(pcm, Mode::Fast), &codes(langs));
     let top = lid.top(&probs, probs.len());
     top.into_iter().filter(|&(_, p)| p > 0.0).map(|(l, p)| (l.to_string(), p)).collect()
 }
@@ -247,7 +249,7 @@ fn langs(a: Args) -> Result<(), String> {
 }
 
 fn detect_file(a: Args) -> Result<(), String> {
-    let lid = load_lid(&a.model.ok_or("--model is required")?)?;
+    let lid = load_lid(&a.model.ok_or("--model is required")?, a.threads)?;
     let audio = read_wav(&a.input.ok_or("no input file")?)?;
     for (lang, p) in detect(&lid, &audio, &a.lang).iter().take(5) {
         println!("{lang} {p:.3}");
@@ -401,7 +403,7 @@ fn file_worker(rx: Receiver<FileCmd>) {
 
 struct LidJob {
     id: u64,
-    lid: Arc<tinylid::Model>,
+    lid: Arc<tinyasr::lid::Model>,
     langs: String,
     pcm: Vec<f32>,
 }
@@ -435,7 +437,7 @@ fn serve() -> ! {
     thread::spawn(move || live_worker(rx));
     let (files, rx) = mpsc::channel();
     thread::spawn(move || file_worker(rx));
-    let mut lid: Option<Arc<tinylid::Model>> = None;
+    let mut lid: Option<Arc<tinyasr::lid::Model>> = None;
     let (checks, rx) = mpsc::channel();
     thread::spawn(move || lid_worker(rx));
 
@@ -526,13 +528,16 @@ fn serve() -> ! {
             "cancel" => {
                 let _ = files.send(FileCmd::Cancel(id));
             }
-            "load_lid" => match load_lid(req["path"].as_str().unwrap_or("")) {
-                Ok(m) => {
-                    send(json!({"ev": "lid_loaded", "langs": m.languages()}));
-                    lid = Some(Arc::new(m));
+            "load_lid" => {
+                let threads = req["threads"].as_u64().map_or_else(default_threads, |n| n as usize);
+                match load_lid(req["path"].as_str().unwrap_or(""), threads) {
+                    Ok(m) => {
+                        send(json!({"ev": "lid_loaded", "langs": m.languages(), "threads": threads}));
+                        lid = Some(Arc::new(m));
+                    }
+                    Err(e) => error(op, e),
                 }
-                Err(e) => error(op, e),
-            },
+            }
             "unload_lid" => {
                 lid = None;
                 send(json!({"ev": "lid_unloaded"}));

@@ -1,15 +1,14 @@
 [package]
 name = "tinyasr-cli"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Command-line speech recognition with tinyasr: transcribe a WAV file, or serve a host program over stdin/stdout"
 
 [dependencies]
 # Pinned: the model files a release reads, and the source GPL asks to offer,
-# are exactly these commits'.
-tinyasr = { git = "https://github.com/start-life/tinyasr", rev = "d3834d1ef2eaee087522bed93b2a01e93cf98518" }
-tinylid = { git = "https://github.com/start-life/tinylid", rev = "64739ceb84a49d2b57bf2b017ac5a70cb6659a4f" }
+# are exactly this commit's. Language identification (tinylid) is part of it.
+tinyasr = { git = "https://github.com/start-life/tinyasr", rev = "fe093cb214523821999dc66caca0a5ba0d87c07e" }
 serde_json = "1"
 
 [profile.release]

@@ -39,12 +39,10 @@ jobs:
           Copy-Item COPYING pkg/COPYING.txt
           Copy-Item assets/SILERO_VAD_LICENSE.txt pkg/
           $tinyasr = (Select-String -Path Cargo.toml -Pattern '^tinyasr = .*rev = "([0-9a-f]+)"').Matches[0].Groups[1].Value
-          $tinylid = (Select-String -Path Cargo.toml -Pattern '^tinylid = .*rev = "([0-9a-f]+)"').Matches[0].Groups[1].Value
           @(
             "tinyasr-cli ${{ github.ref_name }} - GNU GPL v3.0 or later (COPYING.txt)"
             "Source: https://github.com/${{ github.repository }}/tree/${{ github.sha }}"
             "tinyasr: https://github.com/start-life/tinyasr/tree/$tinyasr (a copy of https://github.com/dkaraush/tinyasr)"
-            "tinylid: https://github.com/start-life/tinylid/tree/$tinylid (a copy of https://github.com/dkaraush/tinylid)"
           ) | Set-Content -Encoding utf8 pkg/SOURCE.txt
           Compress-Archive -Path pkg/* -DestinationPath tinyasr-cli-windows-x64.zip
 
@@ -55,4 +53,4 @@ jobs:
         run: >
           gh release create "${{ github.ref_name }}" tinyasr-cli-windows-x64.zip
           --title "${{ github.ref_name }}"
-          --notes "Built from ${{ github.sha }}. Source: this tag's archives; tinyasr and tinylid are pinned in Cargo.toml."
+          --notes "Built from ${{ github.sha }}. Source: this tag's archives; tinyasr is pinned in Cargo.toml."

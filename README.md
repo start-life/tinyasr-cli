@@ -2,7 +2,7 @@
 
 Command-line speech recognition with [tinyasr](https://github.com/dkaraush/tinyasr): small on-device Zipformer2
 models (30-47 MB per language group), CPU only, with punctuation, word timestamps and paragraphs. With
-[tinylid](https://github.com/dkaraush/tinylid) it also tells which language is spoken.
+tinylid, tinyasr's language identification, it also tells which language is spoken.
 
 One executable for Windows x64. Silero VAD and the `tinypar` paragraph model are built in; the only other file it
 needs is a recognizer model (`.tzf`), and `tinylid.bin` to detect a language: both, unzipped, are at
@@ -47,7 +47,7 @@ Logs, if any, go to stderr. The process ends when stdin closes.
 
 | Request | Reply |
 |---|---|
-| `{"op":"hello"}` | `{"ev":"hello","protocol":1,"version":"1.1.0","tinyasr":9}` |
+| `{"op":"hello"}` | `{"ev":"hello","protocol":1,"version":"1.2.0","tinyasr":9}` |
 | `{"op":"load","name":"he","path":PATH,"threads":4,"para":true}` | `{"ev":"loaded","name":"he","langs":[...],"chunk_ms":320,"threads":4}` |
 | `{"op":"unload","name":"he"}` (no name: all) | `{"ev":"unloaded","name":"he"}` |
 | `{"op":"start","model":"he","lang":"he","beam":4,"low_cpu":false}` | `{"ev":"started","lang":"he"}`; a live session (a new start replaces an unfinished one) |
@@ -57,7 +57,7 @@ Logs, if any, go to stderr. The process ends when stdin closes.
 | `{"op":"file","id":7,"model":"he","lang":"he","beam":4,"samples":N}` + audio | `{"ev":"file_ready","id":7,"lang":"he","duration":61.2}` |
 | `{"op":"next","id":7}` | `{"ev":"file_words","id":7,"p":0.4,"words":[...]}`, or `{"ev":"file_done","id":7,"lang":"he"}` at the end |
 | `{"op":"cancel","id":7}` | `{"ev":"file_cancelled","id":7}` |
-| `{"op":"load_lid","path":PATH}` | `{"ev":"lid_loaded","langs":[...]}`: `tinylid.bin`, for `detect` (since 1.1.0) |
+| `{"op":"load_lid","path":PATH,"threads":4}` | `{"ev":"lid_loaded","langs":[...],"threads":4}`: `tinylid.bin`, for `detect` (since 1.1.0; `threads` since 1.2.0, optional, as for `load`: the same results, faster on longer audio) |
 | `{"op":"unload_lid"}` | `{"ev":"lid_unloaded"}` |
 | `{"op":"detect","id":3,"lang":"he,en","samples":N}` + audio | `{"ev":"detected","id":3,"langs":[{"lang":"he","p":0.93},{"lang":"other","p":0.05},...]}`, best first |
 | `{"op":"quit"}` | the process ends |
@@ -89,13 +89,13 @@ Actions: `tinyasr-cli-windows-x64.zip` with the executable, the licences and lin
 
 ## Licence
 
-GNU General Public License v3.0 or later (`COPYING`), as are tinyasr and tinylid, whose code and model files this
-program uses.
+GNU General Public License v3.0 or later (`COPYING`), as is tinyasr, whose code and model files this program uses.
 
 - [tinyasr](https://github.com/dkaraush/tinyasr) by dkaraush, GPL-3.0-or-later; built from our copy,
   [start-life/tinyasr](https://github.com/start-life/tinyasr), at the commit pinned in `Cargo.toml`.
   `assets/tinypar.tpar` is tinyasr's paragraph model at that commit, uncompressed.
-- [tinylid](https://github.com/dkaraush/tinylid) by dkaraush, GPL-3.0-or-later; built from our copy,
-  [start-life/tinylid](https://github.com/start-life/tinylid), at the commit pinned in `Cargo.toml`.
+  Language identification (tinylid, `tinyasr::lid`) is part of it since tinyasr fe093cb; until version 1.1.0 it was
+  built from [start-life/tinylid](https://github.com/start-life/tinylid), a copy of the archived
+  [dkaraush/tinylid](https://github.com/dkaraush/tinylid).
 - [Silero VAD](https://github.com/snakers4/silero-vad), MIT (`assets/SILERO_VAD_LICENSE.txt`); `assets/silero_vad.onnx`
   is the file tinyasr ships.
