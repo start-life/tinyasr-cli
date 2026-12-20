@@ -3,6 +3,7 @@ name: release
 # A tag v* builds tinyasr-cli and publishes it as that tag's release:
 # tinyasr-cli-windows-x64.zip (exe, licences, SOURCE.txt). Release files stay
 # until deleted and anyone can download them, unlike workflow artifacts.
+# The release notes are the tag's message: tag with git tag -a.
 on:
   push:
     tags: ["v*"]
@@ -53,4 +54,4 @@ jobs:
         run: >
           gh release create "${{ github.ref_name }}" tinyasr-cli-windows-x64.zip
           --title "${{ github.ref_name }}"
-          --notes "Built from ${{ github.sha }}. Source: this tag's archives; tinyasr is pinned in Cargo.toml."
+          --notes-from-tag

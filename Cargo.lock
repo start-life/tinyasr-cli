@@ -88,11 +88,11 @@ dependencies = [
 [[package]]
 name = "tinyasr"
 version = "0.1.0"
-source = "git+https://github.com/start-life/tinyasr?rev=fe093cb214523821999dc66caca0a5ba0d87c07e#fe093cb214523821999dc66caca0a5ba0d87c07e"
+source = "git+https://github.com/start-life/tinyasr?rev=27a9038d667b49350b529dfcadb45c210f98be75#27a9038d667b49350b529dfcadb45c210f98be75"
 
 [[package]]
 name = "tinyasr-cli"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "serde_json",
  "tinyasr",

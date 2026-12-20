@@ -23,6 +23,8 @@ tinyasr-cli langs --model fr-de.tzf
 | `--beam N` | 4 | 1 is greedy, fastest |
 | `--threads N` | 4, or fewer cores | more than 4 is rarely faster |
 | `--no-para` | paragraphs on | no line / paragraph breaks |
+| `--terms A,B` | none | comma-separated words and names to prefer (context biasing; since 1.3.0) |
+| `--terms-score S` | 1.3 | how strongly the terms are preferred |
 | `--format` | `txt` | `txt`, `json` (words with times) or `srt` |
 
 Input: WAV, 16 kHz, 16-bit PCM or 32-bit float (channels are mixed to mono). Anything else:
@@ -47,14 +49,14 @@ Logs, if any, go to stderr. The process ends when stdin closes.
 
 | Request | Reply |
 |---|---|
-| `{"op":"hello"}` | `{"ev":"hello","protocol":1,"version":"1.2.0","tinyasr":9}` |
+| `{"op":"hello"}` | `{"ev":"hello","protocol":1,"version":"1.3.0","tinyasr":9}` |
 | `{"op":"load","name":"he","path":PATH,"threads":4,"para":true}` | `{"ev":"loaded","name":"he","langs":[...],"chunk_ms":320,"threads":4}` |
 | `{"op":"unload","name":"he"}` (no name: all) | `{"ev":"unloaded","name":"he"}` |
-| `{"op":"start","model":"he","lang":"he","beam":4,"low_cpu":false}` | `{"ev":"started","lang":"he"}`; a live session (a new start replaces an unfinished one) |
+| `{"op":"start","model":"he","lang":"he","beam":4,"low_cpu":false,"terms":[...],"terms_score":2.5}` | `{"ev":"started","lang":"he"}`; a live session (a new start replaces an unfinished one) |
 | `{"op":"push","samples":N}` + audio | `{"ev":"live","events":[...]}` when something changed |
 | `{"op":"finish"}` | `{"ev":"finished","lang":"he","events":[...]}`: the last words |
 | `{"op":"abort"}` | `{"ev":"aborted"}`: the session is dropped |
-| `{"op":"file","id":7,"model":"he","lang":"he","beam":4,"samples":N}` + audio | `{"ev":"file_ready","id":7,"lang":"he","duration":61.2}` |
+| `{"op":"file","id":7,"model":"he","lang":"he","beam":4,"terms":[...],"terms_score":2.5,"samples":N}` + audio | `{"ev":"file_ready","id":7,"lang":"he","duration":61.2}` |
 | `{"op":"next","id":7}` | `{"ev":"file_words","id":7,"p":0.4,"words":[...]}`, or `{"ev":"file_done","id":7,"lang":"he"}` at the end |
 | `{"op":"cancel","id":7}` | `{"ev":"file_cancelled","id":7}` |
 | `{"op":"load_lid","path":PATH,"threads":4}` | `{"ev":"lid_loaded","langs":[...],"threads":4}`: `tinylid.bin`, for `detect` (since 1.1.0; `threads` since 1.2.0, optional, as for `load`: the same results, faster on longer audio) |
@@ -65,6 +67,12 @@ Logs, if any, go to stderr. The process ends when stdin closes.
 Several models can be loaded at once, each under its own name. A file is decoded one piece per `next`, so a host
 that does not ask (it is busy with a dictation, or the user paused) costs no CPU. A new file replaces an unfinished
 one, which is reported cancelled.
+
+`terms` (since 1.3.0, optional): words and names the recognizer should prefer when it hears something close, for the
+live session or the file it starts. tinyasr keeps the first 64, leaving out a term the model writes as one piece or as
+more than 12 pieces. `terms_score` (optional): how strongly; 1.3 when left out. Higher catches more of the terms, and
+more often writes one that was not said. In a live session the terms act when a sentence is decoded again with its
+whole context.
 
 Any failure is `{"ev":"error","op":...,"message":...}` (a file's also carries its `id`). Live sessions and files run
 on separate threads, and language checks on a third, so dictation never waits for a file. `detect` hears the first 30

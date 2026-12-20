@@ -28,7 +28,7 @@ const PROTOCOL: u32 = 1;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const USAGE: &str = "usage:
-  tinyasr-cli transcribe --model FILE.tzf [--lang CODES] [--beam N] [--threads N] [--no-para] [--format txt|json|srt] INPUT.wav
+  tinyasr-cli transcribe --model FILE.tzf [--lang CODES] [--beam N] [--threads N] [--no-para] [--terms A,B] [--terms-score S] [--format txt|json|srt] INPUT.wav
   tinyasr-cli langs --model FILE.tzf
   tinyasr-cli detect --model tinylid.bin [--lang CODES] [--threads N] INPUT.wav
   tinyasr-cli serve
@@ -190,6 +190,8 @@ struct Args {
     para: bool,
     format: String,
     input: Option<String>,
+    terms: Vec<String>,
+    score: f32,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -201,6 +203,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
         para: true,
         format: "txt".into(),
         input: None,
+        terms: Vec::new(),
+        score: 0.0,
     };
     let mut it = args.iter();
     while let Some(x) = it.next() {
@@ -212,6 +216,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--threads" => a.threads = value()?.parse().map_err(|_| "--threads: a number")?,
             "--format" => a.format = value()?,
             "--no-para" => a.para = false,
+            "--terms" => a.terms = value()?.split(',').map(str::trim).filter(|t| !t.is_empty()).map(String::from).collect(),
+            "--terms-score" => a.score = value()?.parse().map_err(|_| "--terms-score: a number")?,
             s if s.starts_with("--") => return Err(format!("unknown option {s}")),
             s => a.input = Some(s.into()),
         }
@@ -224,10 +230,11 @@ fn transcribe(a: Args) -> Result<(), String> {
     let input = a.input.ok_or("no input file")?;
     let audio = read_wav(&input)?;
     let m = load(&model, a.threads, a.para)?;
-    let mut t = Transcription::new(&m, &audio, &codes(&a.lang), a.beam);
-    let dur = t.duration().max(1e-6);
-    let mut words = Vec::new();
-    while let Some(piece) = t.next() {
+    let mut t = Transcription::new(&m, &codes(&a.lang), a.beam);
+    set_terms(&a.terms, a.score, |p, s| t.set_context_phrases(p, s));
+    let dur = (audio.len() as f32 / SAMPLE_RATE as f32).max(1e-6);
+    let (mut words, mut fed) = (Vec::new(), 0);
+    while let Some(piece) = next_piece(&mut t, &audio, &mut fed) {
         words.extend(piece);
         let done = words.last().map_or(0.0, |w: &Word| w.end / dur).min(1.0);
         eprint!("\r{:3.0}%", 100.0 * done);
@@ -240,6 +247,39 @@ fn transcribe(a: Args) -> Result<(), String> {
         f => return Err(format!("unknown format {f} (txt, json, srt)")),
     };
     io::stdout().write_all(out.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// The file's next piece of words, fed to the recognizer 30 s at a time as it runs out: it keeps
+/// a window of the recording, not a second copy of all of it.
+fn next_piece(t: &mut Transcription, pcm: &[f32], fed: &mut usize) -> Option<Vec<Word>> {
+    loop {
+        if let Some(ws) = t.next() {
+            return Some(ws);
+        }
+        if *fed >= pcm.len() {
+            return None;
+        }
+        let to = (*fed + 30 * SAMPLE_RATE as usize).min(pcm.len());
+        t.push(&pcm[*fed..to]);
+        *fed = to;
+        if to == pcm.len() {
+            t.finish();
+        }
+    }
+}
+
+/// Words and names to write the way they are given (context biasing): nothing for none.
+fn set_terms(terms: &[String], score: f32, set: impl FnOnce(&[&str], f32)) {
+    if !terms.is_empty() {
+        let t: Vec<&str> = terms.iter().map(String::as_str).collect();
+        set(&t, score);
+    }
+}
+
+fn terms_of(req: &Value) -> Vec<String> {
+    req["terms"].as_array().map_or_else(Vec::new, |a| {
+        a.iter().filter_map(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map(String::from).collect()
+    })
 }
 
 fn langs(a: Args) -> Result<(), String> {
@@ -272,7 +312,7 @@ fn error(op: &str, message: impl std::fmt::Display) {
 }
 
 enum Live {
-    Start { models: Arc<Models>, lang: String, beam: usize, low_cpu: bool },
+    Start { models: Arc<Models>, lang: String, beam: usize, low_cpu: bool, terms: Vec<String>, score: f32 },
     Push(Vec<f32>),
     Finish,
     Abort,
@@ -289,7 +329,7 @@ fn live_worker(rx: Receiver<Live>) {
                 Err(_) => return,
             },
         };
-        let Live::Start { models, lang, beam, low_cpu } = cmd else {
+        let Live::Start { models, lang, beam, low_cpu, terms, score } = cmd else {
             match cmd {
                 Live::Finish => send(json!({"ev": "finished", "events": []})), // nothing to finish
                 Live::Abort => send(json!({"ev": "aborted"})),
@@ -298,6 +338,7 @@ fn live_worker(rx: Receiver<Live>) {
             continue;
         };
         let mut s = Session::new(&models, &codes(&lang), Options { beam: beam.max(1), low_cpu, ..Default::default() });
+        set_terms(&terms, score, |p, sc| s.set_context_phrases(p, sc));
         send(json!({"ev": "started", "lang": s.lang()}));
         loop {
             match rx.recv() {
@@ -332,6 +373,8 @@ struct FileJob {
     lang: String,
     beam: usize,
     pcm: Vec<f32>,
+    terms: Vec<String>,
+    score: f32,
 }
 
 enum FileCmd {
@@ -362,16 +405,18 @@ fn file_worker(rx: Receiver<FileCmd>) {
                 continue;
             }
         };
-        let FileJob { id, models, lang, beam, pcm } = job;
-        let mut t = Transcription::new(&models, &pcm, &codes(&lang), beam);
-        drop(pcm); // Transcription keeps its own copy
-        let dur = t.duration().max(1e-6);
-        send(json!({"ev": "file_ready", "id": id, "lang": t.lang(), "duration": t.duration()}));
+        let FileJob { id, models, lang, beam, pcm, terms, score } = job;
+        let mut t = Transcription::new(&models, &codes(&lang), beam);
+        set_terms(&terms, score, |p, s| t.set_context_phrases(p, s));
+        let secs = pcm.len() as f32 / SAMPLE_RATE as f32;
+        let dur = secs.max(1e-6);
+        let mut fed = 0;
+        send(json!({"ev": "file_ready", "id": id, "lang": t.lang(), "duration": secs}));
         // Progress is where the words given out end: with tinypar, position() runs ahead by the pieces it reads ahead.
         let mut p = 0.0f32;
         loop {
             match rx.recv() {
-                Ok(FileCmd::Next(n)) if n == id => match t.next() {
+                Ok(FileCmd::Next(n)) if n == id => match next_piece(&mut t, &pcm, &mut fed) {
                     Some(ws) => {
                         p = ws.iter().map(|w| w.end / dur).fold(p, f32::max).min(1.0);
                         send(json!({"ev": "file_words", "id": id, "p": p, "words": words_json(&ws)}));
@@ -471,6 +516,8 @@ fn serve() -> ! {
         let beam = req["beam"].as_u64().map_or(DEFAULT_BEAM, |b| b as usize);
         let id = req["id"].as_u64().unwrap_or(0);
         let named = req["model"].as_str().and_then(|n| models.get(n)).cloned();
+        let terms = terms_of(&req);
+        let score = req["terms_score"].as_f64().map_or(0.0, |x| x as f32);
         match op {
             "hello" => send(json!({"ev": "hello", "protocol": PROTOCOL, "version": VERSION, "tinyasr": tinyasr::version()})),
             "load" => {
@@ -503,7 +550,7 @@ fn serve() -> ! {
             "start" => match named {
                 Some(models) => {
                     let low_cpu = req["low_cpu"].as_bool().unwrap_or(false);
-                    let _ = live.send(Live::Start { models, lang, beam, low_cpu });
+                    let _ = live.send(Live::Start { models, lang, beam, low_cpu, terms, score });
                 }
                 None => error(op, "no such model"),
             },
@@ -518,7 +565,7 @@ fn serve() -> ! {
             }
             "file" => match named {
                 Some(models) => {
-                    let _ = files.send(FileCmd::New(FileJob { id, models, lang, beam, pcm }));
+                    let _ = files.send(FileCmd::New(FileJob { id, models, lang, beam, pcm, terms, score }));
                 }
                 None => send(json!({"ev": "error", "op": op, "id": id, "message": "no such model"})),
             },
