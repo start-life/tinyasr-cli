@@ -49,7 +49,7 @@ Logs, if any, go to stderr. The process ends when stdin closes.
 
 | Request | Reply |
 |---|---|
-| `{"op":"hello"}` | `{"ev":"hello","protocol":1,"version":"1.3.0","tinyasr":9}` |
+| `{"op":"hello"}` | `{"ev":"hello","protocol":1,"version":"1.3.1","tinyasr":9}` |
 | `{"op":"load","name":"he","path":PATH,"threads":4,"para":true}` | `{"ev":"loaded","name":"he","langs":[...],"chunk_ms":320,"threads":4}` |
 | `{"op":"unload","name":"he"}` (no name: all) | `{"ev":"unloaded","name":"he"}` |
 | `{"op":"start","model":"he","lang":"he","beam":4,"low_cpu":false,"terms":[...],"terms_score":2.5}` | `{"ev":"started","lang":"he"}`; a live session (a new start replaces an unfinished one) |
@@ -93,7 +93,9 @@ cargo build --release
 ```
 
 Windows, toolchain `stable-x86_64-pc-windows-gnu` (needs no Visual Studio). Every tag `v*` builds a release on GitHub
-Actions: `tinyasr-cli-windows-x64.zip` with the executable, the licences and links to the exact source it was built from.
+Actions: `tinyasr-cli-windows-x64.zip`, and since 1.3.1 `tinyasr-cli-linux-x64.tar.gz` and
+`tinyasr-cli-linux-arm64.tar.gz` (built on Ubuntu 22.04, `cargo build --release` there too), each with the executable,
+the licences and links to the exact source it was built from.
 
 ## Licence
 

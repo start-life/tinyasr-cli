@@ -92,7 +92,7 @@ source = "git+https://github.com/start-life/tinyasr?rev=27a9038d667b49350b529dfc
 
 [[package]]
 name = "tinyasr-cli"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "serde_json",
  "tinyasr",

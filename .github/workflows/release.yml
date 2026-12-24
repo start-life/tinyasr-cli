@@ -1,8 +1,11 @@
 name: release
 
 # A tag v* builds tinyasr-cli and publishes it as that tag's release:
-# tinyasr-cli-windows-x64.zip (exe, licences, SOURCE.txt). Release files stay
-# until deleted and anyone can download them, unlike workflow artifacts.
+#   tinyasr-cli-windows-x64.zip       exe, licences, SOURCE.txt
+#   tinyasr-cli-linux-x64.tar.gz      the same for Linux on x86-64 (since 1.3.1)
+#   tinyasr-cli-linux-arm64.tar.gz    the same for Linux on 64-bit ARM, e.g. a Raspberry Pi (since 1.3.1)
+# The Linux builds are made on Ubuntu 22.04 (glibc 2.35), so they also run on older systems.
+# Release files stay until deleted and anyone can download them, unlike workflow artifacts.
 # The release notes are the tag's message: tag with git tag -a.
 on:
   push:
@@ -12,10 +15,8 @@ permissions:
   contents: read
 
 jobs:
-  release:
+  windows:
     runs-on: windows-latest
-    permissions:
-      contents: write # create the release and upload its file
     steps:
       - uses: actions/checkout@v4
 
@@ -47,11 +48,68 @@ jobs:
           ) | Set-Content -Encoding utf8 pkg/SOURCE.txt
           Compress-Archive -Path pkg/* -DestinationPath tinyasr-cli-windows-x64.zip
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: tinyasr-cli-windows-x64.zip
+
+  linux:
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package
+        run: |
+          mkdir pkg
+          cp target/release/tinyasr-cli pkg/
+          cp COPYING pkg/COPYING.txt
+          cp assets/SILERO_VAD_LICENSE.txt pkg/
+          tinyasr=$(sed -n 's/^tinyasr = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
+          {
+            echo "tinyasr-cli ${{ github.ref_name }} - GNU GPL v3.0 or later (COPYING.txt)"
+            echo "Source: https://github.com/${{ github.repository }}/tree/${{ github.sha }}"
+            echo "tinyasr: https://github.com/start-life/tinyasr/tree/$tinyasr (a copy of https://github.com/dkaraush/tinyasr)"
+          } > pkg/SOURCE.txt
+          tar -czf tinyasr-cli-linux-${{ matrix.arch }}.tar.gz -C pkg .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: tinyasr-cli-linux-${{ matrix.arch }}.tar.gz
+
+  release:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release and upload its files
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
       - name: Release
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          gh release create "${{ github.ref_name }}" tinyasr-cli-windows-x64.zip
+          gh release create "${{ github.ref_name }}" dist/*
           --title "${{ github.ref_name }}"
           --notes-from-tag
